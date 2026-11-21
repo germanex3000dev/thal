@@ -1,0 +1,22 @@
+# thal - raw HEX ELF64 header
+# ------------------------------------------------------------------
+# One 64 KiB-aligned ET_EXEC image with a single RWE PT_LOAD segment.
+# 64-byte ELF header + 56-byte program header = 0x78 bytes total.
+# Entry point: 0x400078 (first byte after this header).
+#
+# @FILESZ@ and @MEMSZ@ are 8-byte little-endian placeholders that
+# build.py fills in with the real size of the assembled code+data.
+# Everything else here is hand-written hex, just like speck.hex.
+
+# --- ELF header (64 bytes) ---
+7f454c46020101000000000000000000
+02003e00010000007800400000000000
+40000000000000000000000000000000
+00000000400038000100000000000000
+
+# --- program header (56 bytes): PT_LOAD, RWX, offset 0, vaddr 0x400000 ---
+01000000070000000000000000000000
+00004000000000000000400000000000
+@FILESZ@
+@MEMSZ@
+0010000000000000
