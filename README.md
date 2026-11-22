@@ -1,9 +1,13 @@
-# thal — an extremely minimalist init
+# thal — Time-consuming Headache And L
 
 `thal` is a tiny **PID 1** for x86-64 Linux: a runit-style service supervisor
 with no libc and no runtime dependencies. The whole image is about **14 KB**,
 ELF headers included. It is meant for small VMs, appliances, initramfs-based
 boots and real hardware where you want a normal-ish init without systemd.
+
+> **WARNING:** This thing is still very unfinished and misses pretty much anything you would expect from 
+> a real init. You *can* use it, although if you want minimalism, just use runit man. If you really 
+> use it, I would recommend seeing a therapist, like me. 
 
 It is built as a **hybrid** of two source forms:
 
@@ -83,6 +87,8 @@ install -m 755 tools/thl /sbin/thl
   `/sbin/svc`. The reversed order `thl svc halt` is accepted too. Note that
   plain `halt` (without `thl`) is still the system-halt command.
 
+You might be asking, why ignite and reignite. And my honest answer is: I don't know. It sounded cool, I guess
+
 ## Build
 
 The committed `thal.hex` is the source of the installed binary, so installing
@@ -151,3 +157,5 @@ Non-interactive: `(sleep 10; echo 'kill -INT 1') | sh test/runqemu.sh`.
 
 16 services × 8 args, 4 KiB service config, 2 KiB fstab, no dependency
 ordering, no built-in logging. Deliberately minimal.
+
+Technically usable, but come on, It's really just stupid
