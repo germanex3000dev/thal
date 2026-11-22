@@ -1,8 +1,9 @@
 #!/bin/sh
-# Build a tiny initramfs for booting thal as PID 1 in QEMU.
+# Build a small but realistic initramfs for booting thal as PID 1 in QEMU.
 set -eu
 
 cd "$(dirname "$0")"
+(cd .. && make tools >/dev/null)
 
 # toy service: prints its pid and exits (thal respawns it)
 as --64 -o svc.o svc.s
@@ -13,15 +14,40 @@ trap 'rm -rf "$ROOT"' EXIT
 
 mkdir -p "$ROOT/sbin" "$ROOT/bin" "$ROOT/etc/thal" \
          "$ROOT/lib64" "$ROOT/lib/x86_64-linux-gnu" \
-         "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/run" "$ROOT/tmp"
+         "$ROOT/proc" "$ROOT/sys" "$ROOT/dev" "$ROOT/run" "$ROOT/tmp" "$ROOT/mnt"
 
+# our init, demo service, and the runit-style control commands
 cp ../thal "$ROOT/sbin/thal"
 cp svc "$ROOT/sbin/svc"
+cp ../tools/ctl "$ROOT/sbin/ctl"
+cp ../tools/thl "$ROOT/sbin/thl"
+for n in halt poweroff reboot shutdown; do ln -s ctl "$ROOT/sbin/$n"; done
 ln -s /sbin/thal "$ROOT/init"
+
+# stage scripts (one-shot, waited for)
+cat > "$ROOT/etc/thal/stage1" <<'EOF'
+#!/bin/sh
+echo "stage1: boot script ran"
+echo ok > /tmp/stage1-ran
+EOF
+cat > "$ROOT/etc/thal/stage3" <<'EOF'
+#!/bin/sh
+echo "stage3: shutdown script ran"
+EOF
+chmod +x "$ROOT/etc/thal/stage1" "$ROOT/etc/thal/stage3"
+
+# fstab subset: options with '=' are passed as mount data
+cat > "$ROOT/etc/thal/fstab" <<'EOF'
+# device   mountpoint  fstype  options       dump pass
+tmpfs      /mnt        tmpfs   ro,mode=0750  0 0
+/dev/sda2  none        swap    sw            0 0
+EOF
+
+echo testhal > "$ROOT/etc/hostname"
 
 printf '/sbin/svc\n/bin/sh\n' > "$ROOT/etc/thal/services"
 
-# busybox provides an interactive shell so you can try: kill -INT 1
+# busybox provides an interactive shell and the stage-script interpreter
 cp /bin/busybox "$ROOT/bin/busybox"
 for applet in $(busybox --list); do
     ln -s busybox "$ROOT/bin/$applet"

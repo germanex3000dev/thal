@@ -1,5 +1,8 @@
 thal
 thal.bin
+tools/ctl
+tools/thl
+tools/*.o
 test/svc
 test/svc.o
 test/thal.cpio.gz
