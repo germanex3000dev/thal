@@ -45,7 +45,32 @@ EOF
 
 echo testhal > "$ROOT/etc/hostname"
 
-printf '/sbin/svc\n/bin/sh\n' > "$ROOT/etc/thal/services"
+cat > "$ROOT/sbin/testctl" <<'EOF'
+#!/bin/sh
+sleep 8
+echo "T1 status: $(thl status heart)"
+thl halt heart
+sleep 3
+echo "T2 status: $(thl status heart)"
+thl ignite heart
+sleep 3
+echo "T3 status: $(thl status heart)"
+echo "T4 loglines: $(wc -l < /var/log/thal/heart.log)"
+poweroff
+EOF
+chmod +x "$ROOT/sbin/testctl"
+
+# '@' prefix keeps a service's output on the console instead of a log file
+printf '/sbin/svc\n@/bin/sh\n@/sbin/testctl\n' > "$ROOT/etc/thal/services"
+
+# runit-style service directory: drop in <name>/run, thal discovers it
+mkdir -p "$ROOT/etc/thal/svc/heart"
+cat > "$ROOT/etc/thal/svc/heart/run" <<'EOF'
+#!/bin/sh
+echo "svcdir heart: tick"
+sleep 1
+EOF
+chmod +x "$ROOT/etc/thal/svc/heart/run"
 
 # busybox provides an interactive shell and the stage-script interpreter
 cp /bin/busybox "$ROOT/bin/busybox"

@@ -1,8 +1,9 @@
 # thl.s - minimal runit-style service control for thal.
-# Usage: thl <ignite|reignite|halt> <name>
+# Usage: thl <ignite|reignite|halt|status> <name>
 #   ignite   = start a service
 #   reignite = restart a service
 #   halt     = stop a service (no respawn)
+#   status   = print "up <pid>" or "down"
 # Appends "<name> <cmd>\n" to /etc/thal/control; thal consumes it next loop.
 # Build: as --64 -o thl.o thl.s && ld -s -N -o thl thl.o
 
@@ -41,6 +42,7 @@ _start:
     mov r12, r13
     mov r13, rax
 .ok:
+    mov rbx, r12                    # keep name for `status`
     lea r14, [buf]
     xor r15d, r15d
 .copy_name:
@@ -84,11 +86,73 @@ _start:
     mov rdi, r12
     mov eax, SYS_close
     syscall
+
+    # "status": wait one polling cycle, then print the status file
+    mov rsi, r13
+    lea rdi, [cmd_status]
+    call streq
+    test eax, eax
+    jz .exit_ok
+    mov eax, 35                     # nanosleep 1.2s
+    lea rdi, [ts]
+    xor esi, esi
+    syscall
+    lea rdi, [stat_path]
+    lea rsi, [status_prefix]
+    call strcpy
+    mov rsi, rbx
+    call strcpy
+    lea rsi, [status_suffix]
+    call strcpy
+    mov eax, SYS_open
+    lea rdi, [stat_path]
+    xor esi, esi
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .status_down
+    mov r12d, eax
+    mov eax, 0                      # read
+    mov rdi, r12
+    lea rsi, [outbuf]
+    mov edx, 63
+    syscall
+    mov r13, rax                    # length
+    mov rdi, r12
+    mov eax, SYS_close
+    syscall
+    test r13, r13
+    jle .status_down
+    mov eax, SYS_write
+    mov edi, 1
+    lea rsi, [outbuf]
+    mov rdx, r13
+    syscall
+    jmp .exit_ok
+.status_down:
+    mov eax, SYS_write
+    mov edi, 1
+    lea rsi, [down_msg]
+    mov edx, 5
+    syscall
+.exit_ok:
     xor edi, edi
     mov eax, SYS_exit
     syscall
 
-# rsi = candidate command string; eax = 1 if it is ignite/reignite/halt
+# rsi -> rdi, copies NUL
+strcpy:
+.cloop:
+    mov al, [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    test al, al
+    jnz .cloop
+    dec rdi
+    ret
+
+# rsi = candidate command string; eax = 1 if it is a valid command
 is_cmd:
     mov r10, rsi
     lea rdi, [cmd_ignite]
@@ -102,6 +166,11 @@ is_cmd:
     jnz .yes
     mov rsi, r10
     lea rdi, [cmd_halt]
+    call streq
+    test eax, eax
+    jnz .yes
+    mov rsi, r10
+    lea rdi, [cmd_status]
     call streq
     test eax, eax
     jnz .yes
@@ -133,7 +202,7 @@ streq:
     mov eax, SYS_write
     mov edi, 2
     lea rsi, [usage]
-    mov edx, 41
+    mov edx, 48
     syscall
     mov edi, 1
     jmp .exit
@@ -148,5 +217,13 @@ path:         .asciz "/etc/thal/control"
 cmd_ignite:   .asciz "ignite"
 cmd_reignite: .asciz "reignite"
 cmd_halt:     .asciz "halt"
-usage:        .ascii "usage: thl <ignite|reignite|halt> <name>\n"
+cmd_status:   .asciz "status"
+usage:        .ascii "usage: thl <ignite|reignite|halt|status> <name>\n"
+status_prefix:.asciz "/run/thal/"
+status_suffix:.asciz ".status"
+down_msg:     .ascii "down\n"
+ts:           .quad 1
+              .quad 200000000
+stat_path:    .skip 128
+outbuf:       .skip 64
 buf:          .skip 128

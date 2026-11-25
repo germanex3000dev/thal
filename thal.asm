@@ -41,6 +41,10 @@ ORG 0x400078                    ; code starts at file offset 0x78
 %define SYS_mount       165
 %define SYS_reboot      169
 %define SYS_sethostname 170
+%define SYS_setsid     112
+%define SYS_getdents64 217
+%define DT_DIR          4
+%define O_APPEND      0x400
 
 ; ---- constants -------------------------------------------------------------
 %define SIGINT        2
@@ -79,6 +83,7 @@ _start:
     call make_dirs                  ; recreate /dev/pts + /dev/shm in devtmpfs
     call make_links                 ; /dev/fd, /dev/stdin... (proc is mounted now)
     call mount_fstab                ; /etc/thal/fstab (real hardware)
+    call make_dirs                  ; re-create /run/thal inside the tmpfs on /run
     call read_hostname              ; /etc/hostname, fallback "thal"
 
     call setup_console
@@ -88,6 +93,7 @@ _start:
     call run_stage1                 ; boot script (may be absent)
 
     call load_services
+    call scan_svcdir                ; also scan /etc/thal/svc/*/run (runit-style)
 
     ; spawn every configured service once
     mov r13, [svc_cnt]
@@ -101,13 +107,17 @@ _start:
     jne .skip_spawn
     mov rax, [svc_argv + r14*8]
     mov r12, rax                    ; argv for spawn_service (and its child)
-    mov rbx, rax
+    mov rbx, rax                    ; argv for the "starting" message
+    mov rax, [svc_name + r14*8]
+    mov [spawn_name], rax
     lea rsi, [s_starting]
     call puts
     mov rsi, [rbx]
     call puts
     lea rsi, [newline]
     call puts
+    mov al, [svc_nolog+r14]
+    mov [spawn_nolog], al
     call spawn_service
     mov [svc_pid + r14*8], rax
 .skip_spawn:
@@ -151,6 +161,10 @@ _start:
     jne .supervise
     call sleep_1s                   ; don't spin on a broken service
     mov r12, [svc_argv + r14*8]
+    mov rax, [svc_name + r14*8]
+    mov [spawn_name], rax
+    mov al, [svc_nolog+r14]
+    mov [spawn_nolog], al
     call spawn_service
     mov [svc_pid + r14*8], rax
     jmp .supervise
@@ -171,8 +185,7 @@ _start:
     test rdi, rdi
     jz .term_next
     mov esi, SIGTERM
-    mov eax, SYS_kill
-    syscall
+    call kill_pg
 .term_next:
     inc r14
     jmp .term_loop
@@ -187,8 +200,7 @@ _start:
     test rdi, rdi
     jz .kill_next
     mov esi, SIGKILL
-    mov eax, SYS_kill
-    syscall
+    call kill_pg
 .kill_next:
     inc r14
     jmp .kill_loop
@@ -350,6 +362,215 @@ streq:
     ret
 .false:
     xor eax, eax
+    ret
+
+; rsi = source, rdi = destination; leaves rdi on the NUL so it can be appended to
+strcpy:
+.loop:
+    mov al, [rsi]
+    mov [rdi], al
+    inc rsi
+    inc rdi
+    test al, al
+    jnz .loop
+    dec rdi
+    ret
+
+; rax = unsigned number, rdi = output buffer; returns rax = length
+num_to_buf:
+    lea r10, [num_tmp+11]
+    mov ecx, 10
+.loop:
+    xor edx, edx
+    div ecx
+    add dl, '0'
+    dec r10
+    mov [r10], dl
+    test eax, eax
+    jnz .loop
+    lea r11, [num_tmp+11]
+    sub r11, r10                ; length
+    mov r9, r11
+.copy:
+    mov dl, [r10]
+    mov [rdi], dl
+    inc r10
+    inc rdi
+    dec r9
+    jnz .copy
+    mov rax, r11
+    ret
+
+; rdi = pid, esi = signal -> kill process group (-pid)
+kill_pg:
+    neg rdi
+    mov eax, SYS_kill
+    syscall
+    ret
+
+; rax = service name -> build /var/log/thal/<name>.log in log_path
+set_log_path:
+    push rax                        ; strcpy clobbers al
+    lea rdi, [log_path]
+    lea rsi, [log_prefix]
+    call strcpy
+    pop rsi
+    call strcpy
+    lea rsi, [log_suffix]
+    call strcpy
+    ret
+
+; rax = service name -> build /run/thal/<name>.status in status_path
+set_status_path:
+    push rax
+    lea rdi, [status_path]
+    lea rsi, [status_prefix]
+    call strcpy
+    pop rsi
+    call strcpy
+    lea rsi, [status_suffix]
+    call strcpy
+    ret
+
+; rbp = service index -> write "up <pid>\n" or "down\n" to status file
+write_status:
+    mov rax, [svc_name+rbp*8]
+    call set_status_path
+    mov eax, SYS_open
+    lea rdi, [status_path]
+    mov esi, O_WRONLY | O_CREAT | O_TRUNC
+    mov edx, 0x1a4              ; 0644
+    syscall
+    test rax, rax
+    js .done
+    mov r12, rax
+    lea r8, [status_buf]            ; end pointer
+    cmp byte [svc_down+rbp], 0
+    jne .down
+    mov byte [r8], 'u'
+    mov byte [r8+1], 'p'
+    mov byte [r8+2], ' '
+    add r8, 3
+    lea rdi, [r8]
+    mov rax, [svc_pid+rbp*8]
+    call num_to_buf                 ; rax = length, r8 preserved
+    add r8, rax
+    mov byte [r8], 10
+    inc r8
+    jmp .write
+.down:
+    mov byte [r8], 'd'
+    mov byte [r8+1], 'o'
+    mov byte [r8+2], 'w'
+    mov byte [r8+3], 'n'
+    mov byte [r8+4], 10
+    add r8, 5
+.write:
+    mov eax, SYS_write
+    mov rdi, r12
+    lea rsi, [status_buf]
+    mov rdx, r8
+    sub rdx, rsi
+    syscall
+    mov rdi, r12
+    mov eax, SYS_close
+    syscall
+.done:
+    ret
+
+; scan /etc/thal/svc/<name>/run and append to the service table
+scan_svcdir:
+    mov eax, SYS_open
+    lea rdi, [svcdir_path]
+    xor esi, esi
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .done
+    mov r12, rax
+.read:
+    mov eax, SYS_getdents64
+    mov rdi, r12
+    lea rsi, [svcdir_buf]
+    mov edx, 4096
+    syscall
+    test rax, rax
+    jle .close
+    mov r13, rax                    ; bytes returned
+    xor r14d, r14d                  ; offset in buffer
+.entry:
+    cmp r14, r13
+    jae .read
+    lea r15, [svcdir_buf+r14]
+    cmp byte [r15+18], DT_DIR       ; struct linux_dirent64.d_type
+    jne .next
+    cmp byte [r15+19], '.'          ; skip "." and ".."
+    je .next
+    mov rax, [svc_cnt]
+    cmp rax, MAX_SVC
+    jae .close
+    mov rcx, rax                    ; service index
+    mov rbx, rcx                    ; syscalls clobber rcx - keep index in rbx
+    lea r10, [svc_paths]            ; room for MAX_SVC paths of 128 bytes
+    mov rdx, rcx
+    shl rdx, 7                      ; 128 bytes per path
+    add r10, rdx
+    mov rdi, r10
+    lea rsi, [svcdir_prefix]
+    call strcpy
+    lea rsi, [r15+19]
+    call strcpy
+    lea rsi, [svcdir_suffix]
+    call strcpy
+    ; only register directories that actually contain a "run" file
+    mov eax, SYS_open
+    mov rdi, r10
+    xor esi, esi
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .next
+    mov rdi, rax
+    mov eax, SYS_close
+    syscall
+    lea r11, [rbx*8]
+    shl r11, 3
+    add r11, argvs
+    mov [svc_argv+rbx*8], r11
+    mov [r11], r10                  ; argv[0] = <dir>/<name>/run
+    mov qword [r11+8], 0            ; argv[1] = NULL
+    lea rax, [r15+19]
+    mov [svc_name+rbx*8], rax       ; service name = directory name
+    ; a "nolog" file in the service directory disables log capture
+    lea rdi, [nolog_path]
+    lea rsi, [svcdir_prefix]
+    call strcpy
+    lea rsi, [r15+19]
+    call strcpy
+    lea rsi, [nolog_suffix]
+    call strcpy
+    mov eax, SYS_open
+    lea rdi, [nolog_path]
+    xor esi, esi
+    xor edx, edx
+    syscall
+    test rax, rax
+    js .no_nolog
+    mov byte [svc_nolog+rbx], 1
+    mov rdi, rax
+    mov eax, SYS_close
+    syscall
+.no_nolog:
+    inc qword [svc_cnt]
+.next:
+    movzx rdx, word [r15+16]        ; d_reclen
+    add r14, rdx
+    jmp .entry
+.close:
+    mov rdi, r12
+    mov eax, SYS_close
+    syscall
+.done:
     ret
 
 sleep_1s:
@@ -890,6 +1111,14 @@ parse_services:
 .token:
     cmp r11, MAX_ARG-1
     jae .token_done
+    ; leading '@' disables log capture (for shells/getties)
+    cmp r11, 0
+    jne .token_store
+    cmp byte [r8], '@'
+    jne .token_store
+    mov byte [svc_nolog+r9], 1
+    inc r8
+.token_store:
     mov [r10+r11*8], r8
     inc r11
 .advance:
@@ -1049,13 +1278,15 @@ check_control:
 .next_cmd2:
     jmp .next_cmd
 .found_svc:
-    ; thl commands: "halt" (stop), "ignite" (start), "reignite" (restart)
+    ; thl commands: halt, ignite, reignite, status
     cmp byte [r10], 'h'
     je .cmd_down
     cmp byte [r10], 'i'
     je .cmd_up
     cmp byte [r10], 'r'
     je .cmd_restart
+    cmp byte [r10], 's'
+    je .cmd_status
     jmp .next_cmd
 .cmd_down:
     mov byte [svc_down+rbp], 1
@@ -1063,8 +1294,7 @@ check_control:
     test rdi, rdi
     jz .next_cmd
     mov esi, SIGTERM
-    mov eax, SYS_kill
-    syscall
+    call kill_pg
     mov qword [svc_pid+rbp*8], 0
     jmp .next_cmd
 .cmd_up:
@@ -1073,6 +1303,10 @@ check_control:
     test rax, rax
     jnz .next_cmd
     mov r12, [svc_argv+rbp*8]
+    mov rax, [svc_name+rbp*8]
+    mov [spawn_name], rax
+    mov al, [svc_nolog+rbp]
+    mov [spawn_nolog], al
     call spawn_service
     mov [svc_pid+rbp*8], rax
     jmp .next_cmd
@@ -1082,13 +1316,19 @@ check_control:
     test rdi, rdi
     jz .next_cmd
     mov esi, SIGTERM
-    mov eax, SYS_kill
-    syscall
+    call kill_pg
     mov qword [svc_pid+rbp*8], 0
     call sleep_1s
     mov r12, [svc_argv+rbp*8]
+    mov rax, [svc_name+rbp*8]
+    mov [spawn_name], rax
+    mov al, [svc_nolog+rbp]
+    mov [spawn_nolog], al
     call spawn_service
     mov [svc_pid+rbp*8], rax
+    jmp .next_cmd
+.cmd_status:
+    call write_status
     jmp .next_cmd
 .done:
     ret
@@ -1101,8 +1341,40 @@ spawn_service:
     syscall
     test rax, rax
     jnz .parent
-    mov rdi, [r12]                  ; filename = argv[0]
-    mov rsi, r12                    ; argv
+    push r12                        ; keep argv across setup
+    mov eax, SYS_setsid             ; every service leads its own process group
+    syscall
+    ; optional logging: if /var/log/thal exists, send stdout+stderr there
+    cmp byte [spawn_nolog], 0
+    jne .no_log
+    mov rax, [spawn_name]
+    test rax, rax
+    jz .no_log
+    call set_log_path
+    mov eax, SYS_open
+    lea rdi, [log_path]
+    mov esi, O_WRONLY | O_APPEND | O_CREAT
+    mov edx, 0x1a4                  ; 0644
+    syscall
+    test rax, rax
+    js .no_log
+    mov r12, rax
+    mov esi, 1
+    mov rdi, r12
+    mov eax, SYS_dup2
+    syscall
+    mov esi, 2
+    mov rdi, r12
+    mov eax, SYS_dup2
+    syscall
+    cmp r12, 2
+    jbe .no_log
+    mov rdi, r12
+    mov eax, SYS_close
+    syscall
+.no_log:
+    pop rsi                         ; argv
+    mov rdi, [rsi]                  ; filename = argv[0]
     lea rdx, [environ]
     mov eax, SYS_execve
     syscall
@@ -1131,7 +1403,15 @@ s_execfail:  db "thal: execve failed (errno ", 0
 s_errtail:   db ")", 10, 0
 s_not_pid1:  db "thal: shutdown requested (not PID 1, exiting)", 10, 0
 s_services:  db "/etc/thal/services", 0
+svcdir_path: db "/etc/thal/svc", 0
+svcdir_prefix: db "/etc/thal/svc/", 0
+svcdir_suffix: db "/run", 0
+nolog_suffix:  db "/nolog", 0
 fstab_path:  db "/etc/thal/fstab", 0
+log_prefix:  db "/var/log/thal/", 0
+log_suffix:  db ".log", 0
+status_prefix: db "/run/thal/", 0
+status_suffix: db ".status", 0
 hostname_path: db "/etc/hostname", 0
 control_path:  db "/etc/thal/control", 0
 script1:     db "/etc/thal/stage1", 0
@@ -1154,6 +1434,11 @@ dir_list:    db "/proc", 0
              db "/tmp", 0
              db "/mnt", 0
              db "/etc/thal", 0
+             db "/etc/thal/svc", 0
+             db "/run/thal", 0
+             db "/var", 0
+             db "/var/log", 0
+             db "/var/log/thal", 0
              db 0
 
 fs_proc:     db "proc", 0
@@ -1218,18 +1503,23 @@ l_stdout:    db "/dev/stdout", 0
 l_stderr:    db "/dev/stderr", 0
 
 env_path:    db "PATH=/sbin:/bin:/usr/sbin:/usr/bin", 0
+env_term:    db "TERM=dumb", 0
 environ:     dq env_path
+             dq env_term
              dq 0
 
 ; state (file-backed, no .bss section needed)
 shutdown_mode: db 0
 svc_cnt:       dq 0
+spawn_name:    dq 0
 wait_status:   dq 0
 timespec:      dq 1, 0
 svc_argv:      times MAX_SVC dq 0
 svc_name:      times MAX_SVC dq 0
 svc_pid:       times MAX_SVC dq 0
 svc_down:      times MAX_SVC db 0
+svc_nolog:     times MAX_SVC db 0
+spawn_nolog:   db 0
 argvs:         times MAX_SVC*MAX_ARG dq 0
 svc_buf:       times 4096 db 0
 fstab_buf:     times 2048 db 0
@@ -1237,4 +1527,11 @@ line_buf:      times 256 db 0
 fstab_data:    times 256 db 0
 hostname_buf:  times 256 db 0
 control_buf:   times 1024 db 0
+svcdir_buf:    times 4096 db 0
+svc_paths:     times MAX_SVC*128 db 0
+log_path:      times 128 db 0
+status_path:   times 128 db 0
+status_buf:    times 32 db 0
+num_tmp:       times 12 db 0
+nolog_path:    times 128 db 0
 fields:        times 4 dq 0
