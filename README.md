@@ -1,10 +1,12 @@
-# thal — a tiny, daily-usable init for x86-64 Linux
+# thal — Time-consuming Headache and L
 
 `thal` is a **PID 1** with runit-style service supervision, written in
 freestanding x86-64 assembly with a hand-written raw-HEX ELF header. The whole
 image is about **21 KB**, ELF headers included — no libc, no runtime
 dependencies. It is meant for real hardware, VMs, appliances and initramfs
 boots where you want a normal init without systemd.
+
+>BIG **WARNING:** thal is extremely minimal, and not usable daily 
 
 ## Features
 
