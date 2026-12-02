@@ -65,7 +65,7 @@ ORG 0x400078                    ; code starts at file offset 0x78
 %define MS_REMOUNT    0x20
 %define MS_BIND       0x1000
 %define DEVMODE       0x21b6          ; 0666 | S_IFCHR
-%define MAX_SVC      16
+%define MAX_SVC     100
 %define MAX_ARG       8
 %define SHUT_REBOOT   1
 %define SHUT_POWEROFF 2
@@ -1077,7 +1077,7 @@ load_services:
     mov eax, SYS_read
     mov rdi, r12
     lea rsi, [svc_buf]
-    mov edx, 4095
+    mov edx, 8191
     syscall
     test rax, rax
     jle .close
@@ -1521,7 +1521,7 @@ svc_down:      times MAX_SVC db 0
 svc_nolog:     times MAX_SVC db 0
 spawn_nolog:   db 0
 argvs:         times MAX_SVC*MAX_ARG dq 0
-svc_buf:       times 4096 db 0
+svc_buf:       times 8192 db 0
 fstab_buf:     times 2048 db 0
 line_buf:      times 256 db 0
 fstab_data:    times 256 db 0
