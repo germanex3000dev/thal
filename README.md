@@ -2,7 +2,7 @@
 
 `thal` is a **PID 1** with runit-style service supervision, written in
 freestanding x86-64 assembly with a hand-written raw-HEX ELF header. The whole
-image is about **21 KB**, ELF headers included — no libc, no runtime
+image is about **44 KB**, ELF headers included — no libc, no runtime
 dependencies. It is meant for real hardware, VMs, appliances and initramfs
 boots where you want a normal init without systemd.
 
@@ -19,7 +19,7 @@ boots where you want a normal init without systemd.
 * **two ways to declare services**:
   * flat `/etc/thal/services` (one `program [args...]` per line, `#` comments);
   * runit-style `/etc/thal/svc/<name>/run` directories — drop one in and thal
-    discovers it with `getdents64` (max 16 services total);
+    discovers it with `getdents64` (max 100 services total);
 * each service gets its own **session/process group** (`setsid`), so stopping
   a service kills all of its children too;
 * zombies are reaped and dead services are respawned after one second;
@@ -140,5 +140,6 @@ the guest shell.
 
 ## Limits
 
-16 services × 8 args, 4 KiB service config, 2 KiB fstab, no dependency
-ordering, no built-in log rotation. Deliberately minimal.
+100 services × 8 args, 8 KiB service config, 2 KiB fstab, no dependency
+ordering, no built-in log rotation. Deliberately minimal. Raising the cap
+further is a one-line `%define MAX_SVC` change followed by `make hex`.
