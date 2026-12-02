@@ -6,7 +6,9 @@ image is about **21 KB**, ELF headers included — no libc, no runtime
 dependencies. It is meant for real hardware, VMs, appliances and initramfs
 boots where you want a normal init without systemd.
 
->BIG **WARNING:** thal is extremely minimal, and not usable daily 
+>BIG **WARNING:** thal is extremely minimal, and not usable daily
+
+> Other notice: I used AI assistance for the bash scripts, since I suck at bash
 
 ## Features
 
