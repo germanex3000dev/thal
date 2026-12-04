@@ -10,6 +10,10 @@ boots where you want a normal init without systemd.
 
 > Other notice: I used AI assistance for the bash scripts, since I suck at bash
 
+Soooo, quick notice:
+Thal works in my random qemu VM, but fails when I try to use it on real hardware.
+It should technically work, but it doesn't and I don't know why.
+
 ## Features
 
 * virtual filesystems (`proc`, `sysfs`, `devtmpfs`, `devpts`, tmpfs on
